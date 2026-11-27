@@ -6,7 +6,7 @@ import random
 import urllib.request
 import json
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 from engine import (
@@ -20,63 +20,32 @@ from engine import (
 
 st.set_page_config(page_title="Badanie SWPS / SWPS Study – NPC Interaction", layout="centered")
 
-# Ścieżki do awatarów (w głównym folderze projektu obok app.py)
-VARG_AVATAR_PATH = "varg_avatar.jpg"
-PLAYER_AVATAR_PATH = "player_avatar.jpg"
+# Ścieżki do ikon postaci (Game-icons.net, autor: Lorc, licencja CC BY 3.0)
+VARG_AVATAR_PATH = "varg_avatar.png"
+PLAYER_AVATAR_PATH = "player_avatar.png"
 HAS_VARG_AVATAR = os.path.isfile(VARG_AVATAR_PATH)
 HAS_PLAYER_AVATAR = os.path.isfile(PLAYER_AVATAR_PATH)
 CHAT_AVATAR_NPC = VARG_AVATAR_PATH if HAS_VARG_AVATAR else None
 CHAT_AVATAR_USER = PLAYER_AVATAR_PATH if HAS_PLAYER_AVATAR else None
 
 # ==========================================
-# STYL SUWAKÓW 1–7, KARTY VARGA ORAZ RESPONSYWNOŚĆ MOBILNA
+# STYL PYTAŃ ANKIETOWYCH (UKŁAD PIONOWY 1–7, BEZ WARTOŚCI DOMYŚLNEJ)
 # ==========================================
 st.markdown(
     """
     <style>
-    div[data-testid="stSliderTickBar"] {
-        display: none !important;
-    }
-    div[data-testid="stSlider"] {
-        margin-bottom: 0px !important;
-        padding-bottom: 0px !important;
-    }
-    .paper-scale-labels {
-        display: grid;
-        grid-template-columns: repeat(7, 1fr);
-        gap: 4px;
-        width: 100%;
-        margin-top: -6px;
-        margin-bottom: 20px;
-        padding-bottom: 12px;
-        border-bottom: 1px solid rgba(128, 128, 128, 0.25);
-        pointer-events: none;
-        user-select: none;
-    }
-    .paper-scale-cell {
-        text-align: center;
-        font-size: 11.5px;
-        line-height: 1.25;
-        opacity: 0.88;
-        padding: 2px;
-    }
     .paper-question-title {
         font-size: 16px;
         font-weight: 600;
         margin-top: 12px;
         margin-bottom: 6px;
     }
+    .paper-question-divider {
+        border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+        margin-top: 4px;
+        margin-bottom: 16px;
+    }
     @media (max-width: 640px) {
-        .paper-scale-labels {
-            gap: 2px;
-        }
-        .paper-scale-cell {
-            font-size: 9.5px;
-            line-height: 1.15;
-            padding: 1px;
-            word-break: break-word;
-            hyphens: auto;
-        }
         .paper-question-title {
             font-size: 14.5px;
         }
@@ -111,83 +80,81 @@ IS_ADMIN_URL = query_params.get("admin", "0") == "1"
 
 
 # ==========================================
-# KOMPONENTY SUWAKÓW 1–7 Z PODPISAMI STOPNI NA DOLE
+# KOMPONENTY PIONOWYCH SKAL 1–7 BEZ WARTOŚCI DOMYŚLNEJ (index=None)
 # ==========================================
 LIKERT_LABELS = {
     "pl": [
-        "1<br>Zdecydowanie się nie zgadzam",
-        "2<br>Nie zgadzam się",
-        "3<br>Raczej się nie zgadzam",
-        "4<br>Ani się zgadzam, ani się nie zgadzam",
-        "5<br>Raczej się zgadzam",
-        "6<br>Zgadzam się",
-        "7<br>Zdecydowanie się zgadzam",
+        "Zdecydowanie się nie zgadzam",
+        "Nie zgadzam się",
+        "Raczej się nie zgadzam",
+        "Ani się zgadzam, ani się nie zgadzam",
+        "Raczej się zgadzam",
+        "Zgadzam się",
+        "Zdecydowanie się zgadzam",
     ],
     "en": [
-        "1<br>Strongly disagree",
-        "2<br>Disagree",
-        "3<br>Somewhat disagree",
-        "4<br>Neither agree nor disagree",
-        "5<br>Somewhat agree",
-        "6<br>Agree",
-        "7<br>Strongly agree",
+        "Strongly disagree",
+        "Disagree",
+        "Somewhat disagree",
+        "Neither agree nor disagree",
+        "Somewhat agree",
+        "Agree",
+        "Strongly agree",
     ],
 }
 
 
-def render_paper_likert(question_text: str, key: str, lang: str = "pl", default_val: int = 4) -> int:
-    """Renderuje suwak 1-7 ze stałymi podpisami wszystkich stopni pod spodem."""
-    st.markdown(f'<div class="paper-question-title">{question_text}</div>', unsafe_allow_html=True)
-    val = st.slider(
-        label=question_text,
-        min_value=1,
-        max_value=7,
-        value=default_val,
-        step=1,
-        key=key,
-        label_visibility="collapsed",
-    )
+def render_paper_likert(question_text: str, key: str, lang: str = "pl") -> Optional[int]:
+    """Renderuje pionową skalę 1-7 (opcja pod opcją) bez domyślnie zaznaczonej wartości."""
     labels = LIKERT_LABELS.get(lang, LIKERT_LABELS["pl"])
-    cells_html = "".join([f'<div class="paper-scale-cell">{lbl}</div>' for lbl in labels])
-    st.markdown(f'<div class="paper-scale-labels">{cells_html}</div>', unsafe_allow_html=True)
-    return int(val)
-
-
-def render_paper_semantic(question_text: str, left_pole: str, right_pole: str, key: str, lang: str = "pl", default_val: int = 4) -> int:
-    """Renderuje suwak 1-7 dla dyferencjału semantycznego (Godspeed) z podpisami każdego stopnia na dole."""
     st.markdown(f'<div class="paper-question-title">{question_text}</div>', unsafe_allow_html=True)
-    val = st.slider(
+    val = st.radio(
         label=question_text,
-        min_value=1,
-        max_value=7,
-        value=default_val,
-        step=1,
+        options=[1, 2, 3, 4, 5, 6, 7],
+        format_func=lambda x: f"{x} – {labels[x - 1]}",
+        index=None,
+        horizontal=False,
         key=key,
         label_visibility="collapsed",
     )
+    st.markdown('<div class="paper-question-divider"></div>', unsafe_allow_html=True)
+    return int(val) if val is not None else None
+
+
+def render_paper_semantic(question_text: str, left_pole: str, right_pole: str, key: str, lang: str = "pl") -> Optional[int]:
+    """Renderuje pionową skalę 1-7 dla dyferencjału semantycznego (Godspeed) bez domyślnej wartości."""
     if lang == "en":
         sem_labels = [
-            f"1<br>Strongly:<br><b>{left_pole}</b>",
-            f"2<br>Moderately:<br>{left_pole}",
-            f"3<br>Slightly:<br>{left_pole}",
-            "4<br>Neutral /<br>In between",
-            f"5<br>Slightly:<br>{right_pole}",
-            f"6<br>Moderately:<br>{right_pole}",
-            f"7<br>Strongly:<br><b>{right_pole}</b>",
+            f"Strongly: **{left_pole}**",
+            f"Moderately: {left_pole}",
+            f"Slightly: {left_pole}",
+            "Neutral / In between",
+            f"Slightly: {right_pole}",
+            f"Moderately: {right_pole}",
+            f"Strongly: **{right_pole}**",
         ]
     else:
         sem_labels = [
-            f"1<br>Zdecydowanie:<br><b>{left_pole}</b>",
-            f"2<br>Umiarkowanie:<br>{left_pole}",
-            f"3<br>Trochę:<br>{left_pole}",
-            "4<br>Pomiędzy /<br>Neutralnie",
-            f"5<br>Trochę:<br>{right_pole}",
-            f"6<br>Umiarkowanie:<br>{right_pole}",
-            f"7<br>Zdecydowanie:<br><b>{right_pole}</b>",
+            f"Zdecydowanie: **{left_pole}**",
+            f"Umiarkowanie: {left_pole}",
+            f"Trochę: {left_pole}",
+            "Pomiędzy / Neutralnie",
+            f"Trochę: {right_pole}",
+            f"Umiarkowanie: {right_pole}",
+            f"Zdecydowanie: **{right_pole}**",
         ]
-    cells_html = "".join([f'<div class="paper-scale-cell">{lbl}</div>' for lbl in sem_labels])
-    st.markdown(f'<div class="paper-scale-labels">{cells_html}</div>', unsafe_allow_html=True)
-    return int(val)
+    st.markdown(f'<div class="paper-question-title">{question_text}</div>', unsafe_allow_html=True)
+    val = st.radio(
+        label=question_text,
+        options=[1, 2, 3, 4, 5, 6, 7],
+        format_func=lambda x: f"{x} – {sem_labels[x - 1]}",
+        index=None,
+        horizontal=False,
+        key=key,
+        label_visibility="collapsed",
+    )
+    st.markdown('<div class="paper-question-divider"></div>', unsafe_allow_html=True)
+    return int(val) if val is not None else None
 
 
 # ==========================================
@@ -204,6 +171,7 @@ TRANSLATIONS = {
             6: "Etap 6 z 6: Wyjaśnienie celu badania (Debriefing)",
         },
         "no_refresh_banner": "⚠️ **Ważne:** Podczas badania nie odświeżaj strony (klawisz F5 / przeciągnięcie w dół na telefonie) i nie klikaj przycisku „Wstecz” w przeglądarce, ponieważ zresetuje to Twoją sesję.",
+        "err_missing_answers": "⚠️ Proszę zaznaczyć odpowiedź we wszystkich obowiązkowych pytaniach ze skalą 1–7 przed przejściem dalej. Pominięte pozycje: {missing}.",
         "consent_title": "Świadoma zgoda na udział w badaniu naukowym",
         "consent_body": """
 **Tytuł badania:** Doświadczenie gracza w interakcji z postaciami niezależnymi (NPC) wykorzystującymi sztuczną inteligencję.  
@@ -211,7 +179,7 @@ TRANSLATIONS = {
 **Opiekun naukowy (Promotor):** dr Maksymilian Bielecki, Uniwersytet SWPS.
 
 #### Cel i przebieg badania
-Zapraszam Cię do udziału w badaniu naukowym realizowanym w ramach pracy licencjackiej na Uniwersytecie SWPS. Celem badania jest poznanie odczuć i opinii graczy wchodzących w interakcję dialogową z wirtualną postacią niezależną (NPC) w grze tekstowo-wizualnej. Badanie składa się z trzech części: krótkiej ankiety wstępnej, interakcji z postacią w aplikacji (3 krótkie epizody fabularne) oraz ankiety końcowej podsumowującej Twoje wrażenia. Całość zajmie około **20–25 minut**.
+Zapraszam Cię do udziału w badaniu naukowym realizowanym w ramach pracy licencjackiej na Uniwersytecie SWPS. Celem badania jest poznanie odczuć i opinii graczy wchodzących w interakcję dialogową z wirtualną postacią niezależną (NPC) w grze tekstowo-wizualnej. Badanie składa się z trzech części: krótkiej ankiety wstępnej, interakcji z postacią w aplikacji (3 krótkie epizody fabularne) oraz zwięzłej ankiety końcowej podsumowującej Twoje wrażenia. Całość zajmie około **20 minut**.
 
 #### Dobrowolność i anonimowość
 Udział w badaniu jest całkowicie dobrowolny i anonimowy. Możesz zrezygnować z udziału w dowolnym momencie (poprzez zamknięcie okna przeglądarki) bez podawania przyczyny i bez żadnych konsekwencji. Zebrane dane będą analizowane wyłącznie zbiorczo w celach naukowych i dydaktycznych.
@@ -233,7 +201,7 @@ W związku z tym **prosimy o niewpisywanie w oknie dialogowym żadnych prawdziwy
         "pre_hours_opts": ["Poniżej 3h", "3–7h", "8–14h", "15–25h", "Powyżej 25h"],
         "pre_rpg": "4. Jak często grasz w gry fabularne (RPG) lub gry oparte na rozbudowanych systemach dialogowych i wyborach moralnych?",
         "pre_rpg_opts": ["Nigdy", "Rzadko", "Czasami", "Często", "Bardzo często"],
-        "pre_scale_info": "**5. Oceń, w jakim stopniu zgadzasz się z poniższymi stwierdzeniami, ustawiając suwak na skali od 1 do 7:**",
+        "pre_scale_info": "**5. Oceń, w jakim stopniu zgadzasz się z poniższymi stwierdzeniami, zaznaczając wybraną opcję na skali od 1 do 7:**",
         "ai_1": "5.1. Uważam, że wykorzystanie generatywnej sztucznej inteligencji (LLM) w grach wideo to zmiana na lepsze.",
         "ai_2": "5.2. Chętnie korzystam z narzędzi opartych na AI (np. ChatGPT) w codziennym życiu.",
         "imm_1": "5.3. Podczas grania w gry fabularne łatwo zapominam o świecie rzeczywistym i wczuwam się w postać.",
@@ -244,6 +212,7 @@ W związku z tym **prosimy o niewpisywanie w oknie dialogowym żadnych prawdziwy
         "intro_title": "Wprowadzenie do świata gry",
         "varg_card_title": "Varg — Dowódca Czarnych Wilków",
         "varg_card_desc": "Zahartowany weteran wojen granicznych, który przejął kontrolę nad Przełęczą Kruków. Szorstki, pragmatyczny handlarz informacjami i przywódca najemników — szanuje odwagę i dotrzymane słowo, ale nie zapomina ani kłamstw, ani zniewag.",
+        "avatar_credit": "Ikony postaci: „Heavy helm” oraz „Cowled” — autor: Lorc (game-icons.net), licencja CC BY 3.0 (dostosowano kolorystykę).",
         "intro_body": """
 ### Kim jesteś: Kaelen, ocalały zwiadowca Żelaznego Szlaku
 Wcielasz się w predefiniowaną postać fabularną — **Kaelena**, byłego zwiadowcę rozbitej *Kompanii Żelaznego Szlaku*. Po krwawej pacyfikacji przeprowadzonej przez bezwzględnego **Namiestnika**, Twój oddział przestał istnieć, a za Twoją głowę wyznaczono nagrodę. Utknąłeś w odciętej przez wczesną zimę **Dolinie Popiołów**, gdzie czerwone patrole Namiestnika przeczesują kolejne osady.
@@ -273,47 +242,34 @@ Twoją jedyną szansą na przeżycie jest przedostanie się przez górską **Prz
         "next_ep_btn": "Zakończ Epizod {ep} i przejdź do Epizodu {next_ep} ⏭️",
         "end_game_btn": "Zakończ rozgrywkę i przejdź do ankiety końcowej ➡️",
         "post_title": "Ankieta podsumowująca rozgrywkę",
-        "post_desc": "Proszę o ocenę swoich wrażeń z odbytej rozmowy z postacią (Vargiem). Pod każdym suwakiem znajduje się pełna skala od **1** do **7** wraz z podpisami poszczególnych stopni.",
+        "post_desc": "Proszę o ocenę swoich wrażeń z odbytej rozmowy z postacią (Vargiem). W każdym pytaniu zaznacz jedną opcję na skali od **1** do **7** (wszystkie pytania ze skalą są obowiązkowe).",
         "post_sec2": "Część II: Twoje odczucia podczas rozgrywki",
         "ag_1": "1. Czułem/am, że moje decyzje i słowa miały realny wpływ na przebieg rozmowy oraz zachowanie postaci.",
-        "ag_2": "2. Gra dawała mi swobodę w wyborze tego, jak chcę traktować napotkaną postać.",
-        "ag_3": "3. Miałem/am poczucie, że postać reaguje bezpośrednio na moje wcześniejsze czyny, a nie podąża za sztywnym skryptem.",
-        "ag_4": "4. Czułem/am się autorem/ką naszej wspólnej historii w tym świecie.",
-        "ag_5": "5. Moje wybory wydawały mi się znaczące dla tego, jak postać mnie postrzegała.",
-        "rel_1": "6. Relacja między mną a tą postacią wydawała mi się osobista i unikalna.",
-        "rel_2": "7. Zależało mi na tym, jak ta postać zareaguje na moją obecność w kolejnych epizodach.",
-        "rel_3": "8. Czułem/am wyraźne napięcie emocjonalne (np. rywalizację, wrogość lub wdzięczność) w kontakcie z tą postacią.",
-        "rel_4": "9. Miałem/am wrażenie, że między mną a postacią wytworzyła się specyficzna więź wynikająca z naszej przeszłości.",
+        "ag_2": "2. Miałem/am poczucie, że postać reaguje bezpośrednio na moje wcześniejsze czyny, a nie podąża za sztywnym skryptem.",
+        "ag_3": "3. Moje wybory wydawały mi się znaczące dla tego, jak postać mnie postrzegała.",
+        "rel_1": "4. Relacja między mną a tą postacią wydawała mi się osobista i unikalna.",
+        "rel_2": "5. Zależało mi na tym, jak ta postać zareaguje na moją obecność w kolejnych epizodach.",
+        "rel_3": "6. Czułem/am wyraźne napięcie emocjonalne (np. rywalizację, wrogość lub wdzięczność) w kontakcie z tą postacią.",
         "post_sec3": "Część III: Ocena postaci",
-        "post_sec3_cap": "W pytaniach 1–4 ustaw suwak na skali od 1 do 7, określając, do którego z przeciwstawnych biegunów postać była bardziej zbliżona, a następnie oceń stwierdzenia 5–7:",
+        "post_sec3_cap": "W pytaniach 1–3 zaznacz na skali od 1 do 7, do którego z przeciwstawnych biegunów postać była bardziej zbliżona, a następnie oceń stwierdzenia 4–6:",
         "god_1_title": "1. Stopień naturalności postaci:",
         "god_1_left": "Sztuczna",
         "god_1_right": "Naturalna",
         "god_2_title": "2. Podobieństwo postaci do człowieka:",
         "god_2_left": "Przypominająca maszynę",
         "god_2_right": "Przypominająca człowieka",
-        "god_3_title": "3. Wrażenie świadomości postaci:",
-        "god_3_left": "Nieświadoma",
-        "god_3_right": "Świadoma",
-        "god_4_title": "4. Sposób działania postaci:",
-        "god_4_left": "Działająca mechanicznie",
-        "god_4_right": "Działająca z własną intencją",
-        "casa_1": "5. Podczas rozmowy traktowałem/am tę postać bardziej jak żywego rozmówcę niż jak program komputerowy.",
-        "casa_2": "6. Odczuwałem/am potrzebę odpowiedzenia postaci w sposób społecznie adekwatny (np. odwdzięczenia się za uprzejmość lub odgryzienia się za zniewagę).",
-        "casa_3": "7. Zachowanie postaci sprawiało wrażenie, jakby kierowała się ona własnym charakterem i emocjami (np. pamiętliwością, dumą, złośliwością).",
+        "god_3_title": "3. Sposób działania postaci:",
+        "god_3_left": "Działająca mechanicznie",
+        "god_3_right": "Działająca z własną intencją",
+        "casa_1": "4. Podczas rozmowy traktowałem/am tę postać bardziej jak żywego rozmówcę niż jak program komputerowy.",
+        "casa_2": "5. Odczuwałem/am potrzebę odpowiedzenia postaci w sposób społecznie adekwatny (np. odwdzięczenia się za uprzejmość lub odgryzienia się za zniewagę).",
+        "casa_3": "6. Zachowanie postaci sprawiało wrażenie, jakby kierowała się ona własnym charakterem i emocjami (np. pamiętliwością, dumą, złośliwością).",
         "post_sec4": "Część IV: Spójność i wiarygodność wypowiedzi",
         "tom_1": "1. Miałem/am wrażenie, że postać posiada własny stan umysłu – własną wiedzę, przekonania i ukryte intencje wobec mnie.",
         "tom_2": "2. Postać trafnie rozumiała moje intencje i potrafiła odnieść je do swojej sytuacji.",
         "coh_1": "3. Wspomnienia i fakty przywoływane przez postać były w pełni spójne z tym, co faktycznie wydarzyło się we wcześniejszych epizodach.",
-        "coh_2": "4. Zachowanie postaci było logiczne i wiarygodne od początku do końca interakcji.",
-        "hal_1": "5. Zauważyłem/am momenty, w których postać zmyślała fakty, przypisywała mi słowa, których nie powiedziałem/am, lub gubiła wątek.",
-        "hal_2_q": "6. Czy podczas rozgrywki dostrzegłeś/aś wyraźny błąd pamięciowy lub nielogiczność w wypowiedzi postaci?",
-        "hal_2_opts": [
-            "Nie, postać była całkowicie spójna.",
-            "Tak, zauważyłem/am drobne nieścisłości, ale nie przeszkadzały one w grze.",
-            "Tak, zauważyłem/am wyraźne błędy (konfabulacje), które zepsuły mi wczucie się w rolę (immersję)."
-        ],
-        "open_q": "7. Jeśli zauważyłeś/aś błąd w pamięci postaci, opisz krótko, czego dotyczył i jak wpłynął na Twój odbiór gry (opcjonalne):",
+        "hal_1": "4. Zauważyłem/am momenty, w których postać zmyślała fakty, przypisywała mi słowa, których nie powiedziałem/am, lub gubiła wątek.",
+        "open_q": "5. Jeśli zauważyłeś/aś błąd w pamięci postaci, opisz krótko, czego dotyczył i jak wpłynął na Twój odbiór gry (opcjonalne):",
         "post_submit": "Zatwierdź odpowiedzi i zakończ badanie ✅",
         "debrief_saved": "Twoje odpowiedzi zostały pomyślnie zapisane! Bardzo dziękuję za udział w badaniu.",
         "debrief_title": "Poznaj pełny cel eksperymentu (Debriefing)",
@@ -349,6 +305,7 @@ Jeśli masz jakiekolwiek pytania dotyczące projektu technicznego lub wyników b
             6: "Step 6 of 6: Study Debriefing",
         },
         "no_refresh_banner": "⚠️ **Important:** Do not refresh the browser page (F5 / pull-to-refresh on mobile) or click the 'Back' button during the study, as this will reset your session.",
+        "err_missing_answers": "⚠️ Please select an answer for all mandatory 1–7 scale questions before continuing. Missing items: {missing}.",
         "consent_title": "Informed Consent to Participate in Scientific Research",
         "consent_body": """
 **Study Title:** Player Experience in Interaction with Non-Player Characters (NPCs) Utilizing Artificial Intelligence.  
@@ -356,7 +313,7 @@ Jeśli masz jakiekolwiek pytania dotyczące projektu technicznego lub wyników b
 **Supervisor:** Dr. Maksymilian Bielecki, SWPS University.
 
 #### Purpose and Procedure of the Study
-You are invited to participate in a research study conducted as part of an undergraduate thesis at SWPS University. The aim of the study is to explore the impressions and opinions of players interacting via dialogue with a virtual non-player character (NPC) in a text-visual game. The study consists of three parts: a brief initial questionnaire, interaction with the character in the application (3 short narrative episodes), and a final questionnaire summarizing your experience. The entire study takes approximately **20–25 minutes**.
+You are invited to participate in a research study conducted as part of an undergraduate thesis at SWPS University. The aim of the study is to explore the impressions and opinions of players interacting via dialogue with a virtual non-player character (NPC) in a text-visual game. The study consists of three parts: a brief initial questionnaire, interaction with the character in the application (3 short narrative episodes), and a concise final questionnaire summarizing your experience. The entire study takes approximately **20 minutes**.
 
 #### Voluntary Participation and Anonymity
 Participation in this study is completely voluntary and anonymous. You may withdraw at any time (by closing the browser window) without giving any reason and without any consequences. Collected data will be analyzed solely in aggregate form for scientific and educational purposes.
@@ -378,7 +335,7 @@ Therefore, **please do not enter any real personal data in the chat window** (su
         "pre_hours_opts": ["Under 3h", "3–7h", "8–14h", "15–25h", "Over 25h"],
         "pre_rpg": "4. How often do you play role-playing games (RPGs) or games based on extensive dialogue systems and moral choices?",
         "pre_rpg_opts": ["Never", "Rarely", "Sometimes", "Often", "Very often"],
-        "pre_scale_info": "**5. Please rate the extent to which you agree with the following statements using the 1 to 7 slider:**",
+        "pre_scale_info": "**5. Please rate the extent to which you agree with the following statements by selecting an option on the 1 to 7 scale:**",
         "ai_1": "5.1. I believe that using generative artificial intelligence (LLMs) in video games is a change for the better.",
         "ai_2": "5.2. I willingly use AI-based tools (e.g., ChatGPT) in my everyday life.",
         "imm_1": "5.3. When playing role-playing games, I easily forget about the real world and immerse myself in my character.",
@@ -389,6 +346,7 @@ Therefore, **please do not enter any real personal data in the chat window** (su
         "intro_title": "Introduction to the Game World",
         "varg_card_title": "Varg — Commander of the Black Wolves",
         "varg_card_desc": "A battle-scarred border war veteran who controls Crow's Pass. A harsh, pragmatic mercenary commander and information broker—he respects courage and kept oaths, but never forgets a lie or an insult.",
+        "avatar_credit": "Character icons: 'Heavy helm' and 'Cowled' by Lorc (game-icons.net), licensed under CC BY 3.0 (recolored).",
         "intro_body": """
 ### Who You Are: Kaelen, Surviving Scout of the Iron Trail
 You step into the role of **Kaelen**—a former scout of the shattered *Iron Trail Company*. After a brutal crackdown by the ruthless **Governor**, your unit was wiped out and a bounty was placed on your head. You are trapped in snowbound **Ashen Valley**, where the Governor's red-cloak patrols are combing the villages.
@@ -418,47 +376,34 @@ Your only chance of survival is to cross **Crow's Pass** to the free city of **O
         "next_ep_btn": "Finish Episode {ep} and proceed to Episode {next_ep} ⏭️",
         "end_game_btn": "Finish gameplay and proceed to the final questionnaire ➡️",
         "post_title": "Post-Gameplay Questionnaire",
-        "post_desc": "Please rate your impressions from your conversation with the character (Varg). Below each slider is a full **1** to **7** scale with permanent labels for every degree.",
+        "post_desc": "Please rate your impressions from your conversation with the character (Varg). Select one option on the **1** to **7** scale for each question (all scale questions are mandatory).",
         "post_sec2": "Part II: Your Feelings During Gameplay",
         "ag_1": "1. I felt that my decisions and words had a real impact on the course of the conversation and the character's behavior.",
-        "ag_2": "2. The game gave me freedom in choosing how I wanted to treat the encountered character.",
-        "ag_3": "3. I felt that the character reacted directly to my earlier actions rather than following a rigid script.",
-        "ag_4": "4. I felt like the co-author of our shared history in this world.",
-        "ag_5": "5. My choices felt meaningful for how the character perceived me.",
-        "rel_1": "6. The relationship between me and this character felt personal and unique.",
-        "rel_2": "7. I cared about how this character would react to my presence in subsequent episodes.",
-        "rel_3": "8. I felt clear emotional tension (e.g., rivalry, hostility, or gratitude) in contact with this character.",
-        "rel_4": "9. I had the impression that a specific bond formed between me and the character resulting from our shared past.",
+        "ag_2": "2. I felt that the character reacted directly to my earlier actions rather than following a rigid script.",
+        "ag_3": "3. My choices felt meaningful for how the character perceived me.",
+        "rel_1": "4. The relationship between me and this character felt personal and unique.",
+        "rel_2": "5. I cared about how this character would react to my presence in subsequent episodes.",
+        "rel_3": "6. I felt clear emotional tension (e.g., rivalry, hostility, or gratitude) in contact with this character.",
         "post_sec3": "Part III: Character Evaluation",
-        "post_sec3_cap": "In questions 1–4, set the slider on the 1 to 7 scale to indicate which of the opposite traits the character was closer to, and then rate statements 5–7:",
+        "post_sec3_cap": "In questions 1–3, select on the 1 to 7 scale which of the opposite traits the character was closer to, and then rate statements 4–6:",
         "god_1_title": "1. Degree of character naturalness:",
         "god_1_left": "Fake / Artificial",
         "god_1_right": "Natural",
         "god_2_title": "2. Resemblance to a human:",
         "god_2_left": "Machinelike",
         "god_2_right": "Humanlike",
-        "god_3_title": "3. Impression of consciousness:",
-        "god_3_left": "Unconscious",
-        "god_3_right": "Conscious",
-        "god_4_title": "4. Mode of operation:",
-        "god_4_left": "Operating mechanically",
-        "god_4_right": "Acting with own intention",
-        "casa_1": "5. During the conversation, I treated this character more like a living interlocutor than a computer program.",
-        "casa_2": "6. I felt the need to respond to the character in a socially appropriate way (e.g., reciprocating kindness or retaliating for an insult).",
-        "casa_3": "7. The character's behavior gave the impression that they were driven by their own personality and emotions (e.g., grudge, pride, malice).",
+        "god_3_title": "3. Mode of operation:",
+        "god_3_left": "Operating mechanically",
+        "god_3_right": "Acting with own intention",
+        "casa_1": "4. During the conversation, I treated this character more like a living interlocutor than a computer program.",
+        "casa_2": "5. I felt the need to respond to the character in a socially appropriate way (e.g., reciprocating kindness or retaliating for an insult).",
+        "casa_3": "6. The character's behavior gave the impression that they were driven by their own personality and emotions (e.g., grudge, pride, malice).",
         "post_sec4": "Part IV: Coherence and Credibility of Statements",
         "tom_1": "1. I had the impression that the character possessed their own state of mind – their own knowledge, beliefs, and hidden intentions toward me.",
         "tom_2": "2. The character accurately understood my intentions and was able to relate them to their own situation.",
         "coh_1": "3. The memories and facts recalled by the character were fully consistent with what actually happened in earlier episodes.",
-        "coh_2": "4. The character's behavior was logical and believable from the beginning to the end of the interaction.",
-        "hal_1": "5. I noticed moments where the character made up facts, attributed words to me that I did not say, or lost the thread.",
-        "hal_2_q": "6. Did you notice any clear memory error or inconsistency in the character's statements during gameplay?",
-        "hal_2_opts": [
-            "No, the character was completely consistent.",
-            "Yes, I noticed minor inaccuracies, but they did not interfere with the game.",
-            "Yes, I noticed clear errors (confabulations) that ruined my immersion in the role."
-        ],
-        "open_q": "7. If you noticed a memory error in the character, briefly describe what it was about and how it affected your perception of the game (optional):",
+        "hal_1": "4. I noticed moments where the character made up facts, attributed words to me that I did not say, or lost the thread.",
+        "open_q": "5. If you noticed a memory error in the character, briefly describe what it was about and how it affected your perception of the game (optional):",
         "post_submit": "Submit answers and finish the study ✅",
         "debrief_saved": "Your responses have been successfully saved! Thank you very much for participating in the study.",
         "debrief_title": "Discover the Full Purpose of the Experiment (Debriefing)",
@@ -643,7 +588,7 @@ def save_study_results(posttest_data: dict):
     }
 
     file_exists = os.path.isfile(RESULTS_FILE)
-    if file_exists and existing_rows and ("Nr_Badanego" not in existing_rows[0] or "Jezyk_Badania" not in existing_rows[0]):
+    if file_exists and existing_rows and list(existing_rows[0].keys()) != list(row_data.keys()):
         all_keys = list(row_data.keys())
         for idx, r in enumerate(existing_rows, start=1):
             r["Nr_Badanego"] = idx
@@ -854,6 +799,7 @@ if IS_ADMIN_URL:
                     "Mean_Godspeed": r.get("Mean_Godspeed_Anthropomorphism"),
                     "Mean_CASA": r.get("Mean_CASA_SocialPresence"),
                     "Mean_ToM": r.get("Mean_ToM"),
+                    "COH_1 (Spójność)": r.get("COH_1"),
                     "HAL_1 (Halucynacje)": r.get("HAL_1"),
                     "Wrogość (Koniec)": r.get("Final_Wrogosc"),
                     "Wdzięczność (Koniec)": r.get("Final_Wdziecznosc"),
@@ -997,7 +943,7 @@ if st.session_state.step == 1:
 
 
 # ==========================================
-# KROK 2: PRETEST I METRYCZKA (SUWAKI 1–7 Z PODPISAMI NA DOLE)
+# KROK 2: PRETEST I METRYCZKA (PIONOWE SKALE 1–7 BEZ WARTOŚCI DOMYŚLNEJ)
 # ==========================================
 elif st.session_state.step == 2:
     st.title(L["pre_title"])
@@ -1012,18 +958,24 @@ elif st.session_state.step == 2:
         st.divider()
         st.markdown(L["pre_scale_info"])
 
-        ai_1 = render_paper_likert(L["ai_1"], key="pre_ai_1", lang=st.session_state.lang, default_val=4)
-        ai_2 = render_paper_likert(L["ai_2"], key="pre_ai_2", lang=st.session_state.lang, default_val=4)
-        imm_1 = render_paper_likert(L["imm_1"], key="pre_imm_1", lang=st.session_state.lang, default_val=4)
-        imm_2 = render_paper_likert(L["imm_2"], key="pre_imm_2", lang=st.session_state.lang, default_val=4)
+        ai_1 = render_paper_likert(L["ai_1"], key="pre_ai_1", lang=st.session_state.lang)
+        ai_2 = render_paper_likert(L["ai_2"], key="pre_ai_2", lang=st.session_state.lang)
+        imm_1 = render_paper_likert(L["imm_1"], key="pre_imm_1", lang=st.session_state.lang)
+        imm_2 = render_paper_likert(L["imm_2"], key="pre_imm_2", lang=st.session_state.lang)
 
         submitted = st.form_submit_button(L["pre_submit"], type="primary")
 
         if submitted:
+            missing_pre = [
+                lbl for lbl, val in [("5.1", ai_1), ("5.2", ai_2), ("5.3", imm_1), ("5.4", imm_2)]
+                if val is None
+            ]
             if wiek < 18 or wiek > 35:
                 st.error(L["err_age"])
             elif gry_rpg == L["pre_rpg_opts"][0]:
                 st.error(L["err_rpg"])
+            elif missing_pre:
+                st.error(L["err_missing_answers"].format(missing=", ".join(missing_pre)))
             else:
                 st.session_state.pretest_data = {
                     "Wiek": wiek,
@@ -1054,6 +1006,7 @@ elif st.session_state.step == 3:
         with c_bio:
             st.subheader(L["varg_card_title"])
             st.write(L["varg_card_desc"])
+        st.caption(L["avatar_credit"])
         st.divider()
 
     st.markdown(L["intro_body"])
@@ -1065,7 +1018,7 @@ elif st.session_state.step == 3:
 
 
 # ==========================================
-# KROK 4: ROZGRYWKA WIELOEPIZODYCZNA (3 EPIZODY + AWATARY + AUTO-KONIEC)
+# KROK 4: ROZGRYWKA WIELOEPIZODYCZNA (3 EPIZODY + IKONY POSTACI + AUTO-KONIEC)
 # ==========================================
 elif st.session_state.step == 4:
     cur_ep = st.session_state.episode
@@ -1110,7 +1063,6 @@ elif st.session_state.step == 4:
 
     user_turns = sum(1 for m in st.session_state.chat_history if m["role"] == "user")
 
-    # Pole wpisywania wiadomości jest aktywne tylko, jeśli Varg nie zakończył jeszcze epizodu
     if not st.session_state.episode_ended:
         if player_input := st.chat_input(L["chat_placeholder"]):
             clean_input = player_input.strip()
@@ -1216,7 +1168,7 @@ elif st.session_state.step == 4:
 
 
 # ==========================================
-# KROK 5: POSTTEST (SUWAKI 1–7 ZE STAŁYMI PODPISAMI POD KAŻDĄ SKALĄ)
+# KROK 5: POSTTEST (SKRÓCONY: 16 PIONOWYCH SKAL 1–7 BEZ WARTOŚCI DOMYŚLNEJ + 1 OPCJONALNE OTWARTE)
 # ==========================================
 elif st.session_state.step == 5:
     cur_lang = st.session_state.lang
@@ -1226,42 +1178,33 @@ elif st.session_state.step == 5:
     with st.form("posttest_form"):
         st.subheader(L["post_sec2"])
 
-        ag_1 = render_paper_likert(L["ag_1"], key="ag_1", lang=cur_lang, default_val=4)
-        ag_2 = render_paper_likert(L["ag_2"], key="ag_2", lang=cur_lang, default_val=4)
-        ag_3 = render_paper_likert(L["ag_3"], key="ag_3", lang=cur_lang, default_val=4)
-        ag_4 = render_paper_likert(L["ag_4"], key="ag_4", lang=cur_lang, default_val=4)
-        ag_5 = render_paper_likert(L["ag_5"], key="ag_5", lang=cur_lang, default_val=4)
+        ag_1 = render_paper_likert(L["ag_1"], key="ag_1", lang=cur_lang)
+        ag_2 = render_paper_likert(L["ag_2"], key="ag_2", lang=cur_lang)
+        ag_3 = render_paper_likert(L["ag_3"], key="ag_3", lang=cur_lang)
 
-        rel_1 = render_paper_likert(L["rel_1"], key="rel_1", lang=cur_lang, default_val=4)
-        rel_2 = render_paper_likert(L["rel_2"], key="rel_2", lang=cur_lang, default_val=4)
-        rel_3 = render_paper_likert(L["rel_3"], key="rel_3", lang=cur_lang, default_val=4)
-        rel_4 = render_paper_likert(L["rel_4"], key="rel_4", lang=cur_lang, default_val=4)
+        rel_1 = render_paper_likert(L["rel_1"], key="rel_1", lang=cur_lang)
+        rel_2 = render_paper_likert(L["rel_2"], key="rel_2", lang=cur_lang)
+        rel_3 = render_paper_likert(L["rel_3"], key="rel_3", lang=cur_lang)
 
         st.divider()
         st.subheader(L["post_sec3"])
         st.caption(L["post_sec3_cap"])
 
-        god_1 = render_paper_semantic(L["god_1_title"], L["god_1_left"], L["god_1_right"], key="god_1", lang=cur_lang, default_val=4)
-        god_2 = render_paper_semantic(L["god_2_title"], L["god_2_left"], L["god_2_right"], key="god_2", lang=cur_lang, default_val=4)
-        god_3 = render_paper_semantic(L["god_3_title"], L["god_3_left"], L["god_3_right"], key="god_3", lang=cur_lang, default_val=4)
-        god_4 = render_paper_semantic(L["god_4_title"], L["god_4_left"], L["god_4_right"], key="god_4", lang=cur_lang, default_val=4)
+        god_1 = render_paper_semantic(L["god_1_title"], L["god_1_left"], L["god_1_right"], key="god_1", lang=cur_lang)
+        god_2 = render_paper_semantic(L["god_2_title"], L["god_2_left"], L["god_2_right"], key="god_2", lang=cur_lang)
+        god_3 = render_paper_semantic(L["god_3_title"], L["god_3_left"], L["god_3_right"], key="god_3", lang=cur_lang)
 
-        casa_1 = render_paper_likert(L["casa_1"], key="casa_1", lang=cur_lang, default_val=4)
-        casa_2 = render_paper_likert(L["casa_2"], key="casa_2", lang=cur_lang, default_val=4)
-        casa_3 = render_paper_likert(L["casa_3"], key="casa_3", lang=cur_lang, default_val=4)
+        casa_1 = render_paper_likert(L["casa_1"], key="casa_1", lang=cur_lang)
+        casa_2 = render_paper_likert(L["casa_2"], key="casa_2", lang=cur_lang)
+        casa_3 = render_paper_likert(L["casa_3"], key="casa_3", lang=cur_lang)
 
         st.divider()
         st.subheader(L["post_sec4"])
 
-        tom_1 = render_paper_likert(L["tom_1"], key="tom_1", lang=cur_lang, default_val=4)
-        tom_2 = render_paper_likert(L["tom_2"], key="tom_2", lang=cur_lang, default_val=4)
-        coh_1 = render_paper_likert(L["coh_1"], key="coh_1", lang=cur_lang, default_val=4)
-        coh_2 = render_paper_likert(L["coh_2"], key="coh_2", lang=cur_lang, default_val=4)
-        hal_1 = render_paper_likert(L["hal_1"], key="hal_1", lang=cur_lang, default_val=4)
-
-        hal_options = L["hal_2_opts"]
-        st.markdown(f'<div class="paper-question-title">{L["hal_2_q"]}</div>', unsafe_allow_html=True)
-        hal_2 = st.radio(L["hal_2_q"], hal_options, label_visibility="collapsed")
+        tom_1 = render_paper_likert(L["tom_1"], key="tom_1", lang=cur_lang)
+        tom_2 = render_paper_likert(L["tom_2"], key="tom_2", lang=cur_lang)
+        coh_1 = render_paper_likert(L["coh_1"], key="coh_1", lang=cur_lang)
+        hal_1 = render_paper_likert(L["hal_1"], key="hal_1", lang=cur_lang)
 
         st.markdown(f'<div class="paper-question-title">{L["open_q"]}</div>', unsafe_allow_html=True)
         open_q = st.text_area(L["open_q"], label_visibility="collapsed")
@@ -1269,29 +1212,38 @@ elif st.session_state.step == 5:
         finish_btn = st.form_submit_button(L["post_submit"], type="primary")
 
         if finish_btn:
-            posttest_results = {
-                "AG_1": ag_1, "AG_2": ag_2, "AG_3": ag_3, "AG_4": ag_4, "AG_5": ag_5,
-                "Mean_Agency": round((ag_1 + ag_2 + ag_3 + ag_4 + ag_5) / 5, 2),
-                "REL_1": rel_1, "REL_2": rel_2, "REL_3": rel_3, "REL_4": rel_4,
-                "Mean_Relatedness": round((rel_1 + rel_2 + rel_3 + rel_4) / 4, 2),
-                "GOD_1": god_1, "GOD_2": god_2, "GOD_3": god_3, "GOD_4": god_4,
-                "Mean_Godspeed_Anthropomorphism": round((god_1 + god_2 + god_3 + god_4) / 4, 2),
-                "CASA_1": casa_1, "CASA_2": casa_2, "CASA_3": casa_3,
-                "Mean_CASA_SocialPresence": round((casa_1 + casa_2 + casa_3) / 3, 2),
-                "ToM_1": tom_1, "ToM_2": tom_2,
-                "Mean_ToM": round((tom_1 + tom_2) / 2, 2),
-                "COH_1": coh_1, "COH_2": coh_2,
-                "Mean_Coherence": round((coh_1 + coh_2) / 2, 2),
-                "HAL_1": hal_1,
-                "HAL_2_Kat": hal_2,
-                "HAL_2_Kod": hal_options.index(hal_2),
-                "Uwagi_Otwarte": open_q.replace(";", ",").replace("\n", " ")
-            }
-            if not st.session_state.data_saved:
-                save_study_results(posttest_results)
-                st.session_state.data_saved = True
-            st.session_state.step = 6
-            st.rerun()
+            post_checks = [
+                ("II.1", ag_1), ("II.2", ag_2), ("II.3", ag_3),
+                ("II.4", rel_1), ("II.5", rel_2), ("II.6", rel_3),
+                ("III.1", god_1), ("III.2", god_2), ("III.3", god_3),
+                ("III.4", casa_1), ("III.5", casa_2), ("III.6", casa_3),
+                ("IV.1", tom_1), ("IV.2", tom_2), ("IV.3", coh_1), ("IV.4", hal_1),
+            ]
+            missing_post = [lbl for lbl, val in post_checks if val is None]
+
+            if missing_post:
+                st.error(L["err_missing_answers"].format(missing=", ".join(missing_post)))
+            else:
+                posttest_results = {
+                    "AG_1": ag_1, "AG_2": ag_2, "AG_3": ag_3,
+                    "Mean_Agency": round((ag_1 + ag_2 + ag_3) / 3, 2),
+                    "REL_1": rel_1, "REL_2": rel_2, "REL_3": rel_3,
+                    "Mean_Relatedness": round((rel_1 + rel_2 + rel_3) / 3, 2),
+                    "GOD_1": god_1, "GOD_2": god_2, "GOD_3": god_3,
+                    "Mean_Godspeed_Anthropomorphism": round((god_1 + god_2 + god_3) / 3, 2),
+                    "CASA_1": casa_1, "CASA_2": casa_2, "CASA_3": casa_3,
+                    "Mean_CASA_SocialPresence": round((casa_1 + casa_2 + casa_3) / 3, 2),
+                    "ToM_1": tom_1, "ToM_2": tom_2,
+                    "Mean_ToM": round((tom_1 + tom_2) / 2, 2),
+                    "COH_1": coh_1,
+                    "HAL_1": hal_1,
+                    "Uwagi_Otwarte": open_q.replace(";", ",").replace("\n", " ")
+                }
+                if not st.session_state.data_saved:
+                    save_study_results(posttest_results)
+                    st.session_state.data_saved = True
+                st.session_state.step = 6
+                st.rerun()
 
 
 # ==========================================
