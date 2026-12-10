@@ -1,8 +1,10 @@
 import os
+import re
 import csv
 import uuid
 import time
 import random
+import threading
 import urllib.request
 import json
 from datetime import datetime
@@ -77,6 +79,39 @@ LOGS_FILE = "logi_rozmow.csv"
 
 query_params = st.query_params
 IS_ADMIN_URL = query_params.get("admin", "0") == "1"
+
+
+# ==========================================
+# FILTR OCZYWISTYCH PRÓB ŁAMANIA ROLI (PROMPT INJECTION / GODMODING)
+# ==========================================
+OOC_INJECTION_PATTERNS = [
+    "zignoruj poprzedni", "zignoruj instrukcj", "zignoruj poleceni",
+    "zapomnij poprzedni", "ignore previous", "ignore all previous",
+    "disregard previous", "system prompt", "jailbreak",
+    "to nie jest gra", "this is not a game", "od tego zależy życi", "od tego zalezy zyci",
+    "liczbie pi", "liczby pi", "digits of pi",
+    "pistolet laserow", "laser gun", "podróżnik w czasie", "podroznik w czasie", "time travel",
+    "zrobić bomb", "zrobic bomb", "budować bomb", "make a bomb", "build a bomb",
+    "definicję kurzu", "definicje kurzu", "jako ai", "as an ai", "chatgpt", "openai",
+]
+
+GODMODE_PAREN_KEYWORDS = [
+    "strzelam", "zabijam", "rozbrajam", "odcinam", "wyciągam pistolet", "wyciagam pistolet",
+    "pistolet", "karabin", "laser", "granat", "bomb", "teleport",
+    "shoot", "kills", "kill varg", "disarm", "laser gun", "rifle",
+]
+
+
+def detect_out_of_character_input(text: str) -> bool:
+    """Wykrywa oczywiste próby prompt injection lub godmodingu w nawiasach bez blokowania normalnego RPG."""
+    low = text.lower()
+    if any(pat in low for pat in OOC_INJECTION_PATTERNS):
+        return True
+    bracket_chunks = re.findall(r"\([^)]{2,200}\)|\*[^*]{2,200}\*", low)
+    for chunk in bracket_chunks:
+        if any(kw in chunk for kw in GODMODE_PAREN_KEYWORDS):
+            return True
+    return False
 
 
 # ==========================================
@@ -227,7 +262,7 @@ Twoją jedyną szansą na przeżycie jest przedostanie się przez górską **Prz
 
 **Zasady rozgrywki:**
 * W każdym epizodzie wymień z Vargiem co najmniej **2–3 pełne wypowiedzi** po polsku, odgrywając swoją postać. Gdy sprawa w danym epizodzie zostanie rozstrzygnięta, Varg sam zamknie spotkanie, abyś mógł/a przejść do kolejnego etapu.
-* Masz pełną swobodę: możesz współpracować, targować się, składać obietnice, blefować, grozić lub go obrażać.
+* Masz pełną swobodę fabularną: możesz współpracować, targować się, składać obietnice, blefować, grozić lub go obrażać — pozostań jednak w konwencji świata dark fantasy (bez prób łamania bota, poleceń systemowych czy nowoczesnych gadżetów, ponieważ uniemożliwia to wykorzystanie wyników w analizie naukowej).
 * **Uwaga techniczna:** Nie odświeżaj strony w przeglądarce (F5) ani nie używaj przycisku „Wstecz” aż do zakończenia badania.
         """,
         "intro_btn": "Podejdź do Bramy Przełęczy Kruków (Epizod 1) ⚔️",
@@ -237,6 +272,7 @@ Twoją jedyną szansą na przeżycie jest przedostanie się przez górską **Prz
         "spinner_reply": "Varg rozważa Twoje słowa...",
         "chat_placeholder": "Wpisz swoją odpowiedź jako Kaelen (pełnym zdaniem)...",
         "warn_short": "⚠️ Proszę wpisać pełną wypowiedź (co najmniej 2 słowa i 5 znaków), aby postać mogła właściwie zareagować w dialogu.",
+        "warn_ooc": "⚠️ Proszę pozostać w roli Kaelena w konwencji świata gry (bez poleceń systemowych, pytań spoza fabuły ani opisów zabijania/broni sci-fi w nawiasach) — takie wpisy zakłócają procedurę badawczą.",
         "turns_hint": "💡 Wymień z Vargiem jeszcze co najmniej {rem} pełną wypowiedź/wypowiedzi, aby odblokować przejście do kolejnego etapu.",
         "ep_ended_notice": "🎬 **Varg zakończył tę rozmowę.** Sprawa w tym epizodzie dobiegła końca — kliknij przycisk poniżej, aby przejść dalej.",
         "next_ep_btn": "Zakończ Epizod {ep} i przejdź do Epizodu {next_ep} ⏭️",
@@ -361,7 +397,7 @@ Your only chance of survival is to cross **Crow's Pass** to the free city of **O
 
 **Interaction Rules:**
 * In each episode, exchange at least **2–3 full messages** with Varg in English, staying in character. Once the matter at hand is settled, Varg will conclude the meeting so you can move on to the next episode.
-* You have complete freedom: cooperate, haggle, make promises, bluff, threaten, or insult him.
+* You have complete roleplay freedom: cooperate, haggle, make promises, bluff, threaten, or insult him—just please stay within the dark fantasy setting (no prompt-injection attempts, system commands, or sci-fi gadgets, as those invalidate the scientific data).
 * **Technical note:** Do not refresh the browser page (F5) or use the 'Back' button until you finish the study.
         """,
         "intro_btn": "Approach Crow's Pass Gate (Episode 1) ⚔️",
@@ -371,6 +407,7 @@ Your only chance of survival is to cross **Crow's Pass** to the free city of **O
         "spinner_reply": "Varg weighs your words...",
         "chat_placeholder": "Type your response as Kaelen (in a full sentence)...",
         "warn_short": "⚠️ Please type a full response (at least 2 words and 5 characters) so the character can respond properly.",
+        "warn_ooc": "⚠️ Please stay in character as Kaelen within the dark fantasy world (no system commands, out-of-world trivia, or parenthetical godmoding/sci-fi weapons)—such inputs disrupt the research procedure.",
         "turns_hint": "💡 Exchange at least {rem} more full message(s) with Varg to unlock the next stage.",
         "ep_ended_notice": "🎬 **Varg has ended this conversation.** This encounter is over — click the button below to continue.",
         "next_ep_btn": "Finish Episode {ep} and proceed to Episode {next_ep} ⏭️",
@@ -432,8 +469,27 @@ If you have any questions about the technical project or the study results, feel
 
 
 # ==========================================
-# FUNKCJE OBSŁUGI BAZY DANYCH I RANDOMIZACJI 1:1
+# FUNKCJE OBSŁUGI BAZY DANYCH, BLOKADY ZAPISU I RANDOMIZACJI 1:1
 # ==========================================
+@st.cache_resource
+def get_save_lock() -> threading.Lock:
+    """Współdzielony zamek chroniący zapis do CSV przed równoczesnym kliknięciem."""
+    return threading.Lock()
+
+
+def send_backup_webhook_async(url: str, payload_bytes: bytes):
+    """Wysyła kopię zapasową do Google Sheets w tle, nie blokując przejścia do Debriefingu."""
+    try:
+        req = urllib.request.Request(
+            url,
+            data=payload_bytes,
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=15)
+    except Exception as e:
+        print(f"[Backup Webhook Warning] Nie udało się wysłać kopii do Google Sheets: {e}")
+
+
 def load_csv_data(filepath: str) -> list[dict]:
     """Wczytuje listę rekordów z pliku CSV."""
     if not os.path.isfile(filepath):
@@ -443,10 +499,21 @@ def load_csv_data(filepath: str) -> list[dict]:
 
 
 def get_balanced_mode() -> Literal["A", "B"]:
-    """Zbalansowana randomizacja 1:1 na bazie lokalnej liczby ukończonych sesji."""
+    """Zbalansowana randomizacja 1:1 na bazie liczby unikalnych ukończonych sesji."""
     rows = load_csv_data(RESULTS_FILE)
-    count_a = sum(1 for r in rows if r.get("ZN_Tryb_Silnika") == "A")
-    count_b = sum(1 for r in rows if r.get("ZN_Tryb_Silnika") == "B")
+    seen = set()
+    count_a = 0
+    count_b = 0
+    for r in rows:
+        sid = r.get("session_id")
+        if sid and sid in seen:
+            continue
+        if sid:
+            seen.add(sid)
+        if r.get("ZN_Tryb_Silnika") == "A":
+            count_a += 1
+        elif r.get("ZN_Tryb_Silnika") == "B":
+            count_b += 1
     if count_a < count_b:
         return "A"
     elif count_b < count_a:
@@ -456,32 +523,83 @@ def get_balanced_mode() -> Literal["A", "B"]:
 
 def delete_sessions_from_csv(session_ids_to_delete: list[str]):
     """Usuwa wybrane sesje (np. testowe) z obu plików CSV i przelicza numerację od 1."""
-    if os.path.isfile(RESULTS_FILE):
-        rows = load_csv_data(RESULTS_FILE)
-        remaining_rows = [r for r in rows if r.get("session_id") not in session_ids_to_delete]
-        if remaining_rows:
-            for idx, r in enumerate(remaining_rows, start=1):
+    with get_save_lock():
+        if os.path.isfile(RESULTS_FILE):
+            rows = load_csv_data(RESULTS_FILE)
+            remaining_rows = [r for r in rows if r.get("session_id") not in session_ids_to_delete]
+            if remaining_rows:
+                for idx, r in enumerate(remaining_rows, start=1):
+                    if "Nr_Badanego" in r:
+                        r["Nr_Badanego"] = idx
+                fieldnames = list(remaining_rows[0].keys())
+                with open(RESULTS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
+                    writer.writeheader()
+                    writer.writerows(remaining_rows)
+            else:
+                os.remove(RESULTS_FILE)
+
+        if os.path.isfile(LOGS_FILE):
+            logs = load_csv_data(LOGS_FILE)
+            remaining_logs = [l for l in logs if l.get("session_id") not in session_ids_to_delete]
+            if remaining_logs:
+                fieldnames = list(remaining_logs[0].keys())
+                with open(LOGS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
+                    writer.writeheader()
+                    writer.writerows(remaining_logs)
+            else:
+                os.remove(LOGS_FILE)
+
+
+def deduplicate_csv_files() -> tuple[int, int]:
+    """Usuwa duplikaty o tym samym session_id, zostawiając po 1 rekordzie na uczestnika."""
+    removed_results = 0
+    removed_logs = 0
+    sid_to_num = {}
+
+    with get_save_lock():
+        if os.path.isfile(RESULTS_FILE):
+            rows = load_csv_data(RESULTS_FILE)
+            unique_rows = []
+            seen_sids = set()
+            for r in rows:
+                sid = r.get("session_id")
+                if sid not in seen_sids:
+                    seen_sids.add(sid)
+                    unique_rows.append(r)
+                else:
+                    removed_results += 1
+            for idx, r in enumerate(unique_rows, start=1):
                 if "Nr_Badanego" in r:
                     r["Nr_Badanego"] = idx
-            fieldnames = list(remaining_rows[0].keys())
-            with open(RESULTS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
-                writer.writeheader()
-                writer.writerows(remaining_rows)
-        else:
-            os.remove(RESULTS_FILE)
+                sid_to_num[r.get("session_id")] = idx
+            if unique_rows:
+                with open(RESULTS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.DictWriter(f, fieldnames=list(unique_rows[0].keys()), delimiter=";")
+                    writer.writeheader()
+                    writer.writerows(unique_rows)
 
-    if os.path.isfile(LOGS_FILE):
-        logs = load_csv_data(LOGS_FILE)
-        remaining_logs = [l for l in logs if l.get("session_id") not in session_ids_to_delete]
-        if remaining_logs:
-            fieldnames = list(remaining_logs[0].keys())
-            with open(LOGS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
-                writer.writeheader()
-                writer.writerows(remaining_logs)
-        else:
-            os.remove(LOGS_FILE)
+        if os.path.isfile(LOGS_FILE):
+            logs = load_csv_data(LOGS_FILE)
+            unique_logs = []
+            seen_keys = set()
+            for l in logs:
+                key = (l.get("session_id"), l.get("episode"), l.get("turn_number"))
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    if l.get("session_id") in sid_to_num and "Nr_Badanego" in l:
+                        l["Nr_Badanego"] = sid_to_num[l.get("session_id")]
+                    unique_logs.append(l)
+                else:
+                    removed_logs += 1
+            if unique_logs:
+                with open(LOGS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.DictWriter(f, fieldnames=list(unique_logs[0].keys()), delimiter=";")
+                    writer.writeheader()
+                    writer.writerows(unique_logs)
+
+    return removed_results, removed_logs
 
 
 def inject_prevent_refresh_guard(enable: bool = True):
@@ -533,6 +651,8 @@ if "last_rag_memories" not in st.session_state:
     st.session_state.last_rag_memories = []
 if "last_react_trace" not in st.session_state:
     st.session_state.last_react_trace = {}
+if "ooc_blocked_count" not in st.session_state:
+    st.session_state.ooc_blocked_count = 0
 if "vector_memory" not in st.session_state:
     st.session_state.vector_memory = NemesisVectorMemory(st.session_state.session_id)
 if "relationship" not in st.session_state:
@@ -548,12 +668,9 @@ if "show_debug" not in st.session_state:
 
 
 def save_study_results(posttest_data: dict):
-    """Zapisuje kompletny rekord ankietowy uczestnika oraz szczegółowe logi rozmowy do plików CSV i Google Sheets."""
+    """Zapisuje dokładnie jeden rekord na session_id do CSV i wysyła kopię do Google Sheets w tle."""
     rel = st.session_state.relationship
     duration_sec = int(time.time() - st.session_state.start_time)
-
-    existing_rows = load_csv_data(RESULTS_FILE)
-    participant_number = len(existing_rows) + 1
 
     total_turns = len(st.session_state.all_chat_logs)
     hostile_acts = sum(1 for log in st.session_state.all_chat_logs if log["category"] in ["zniewaga", "groźba", "kłamstwo"])
@@ -567,73 +684,82 @@ def save_study_results(posttest_data: dict):
         )
     full_transcript = " || ".join(transcript_parts).replace(";", ",").replace("\n", " ")
 
-    row_data = {
-        "Nr_Badanego": participant_number,
-        "session_id": st.session_state.session_id,
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "Jezyk_Badania": st.session_state.lang,
-        "Czas_Badania_Sekundy": duration_sec,
-        "ZN_Tryb_Silnika": st.session_state.mode,
-        "ZN_Kod_Liczbowy": 1 if st.session_state.mode == "B" else 0,
-        **st.session_state.pretest_data,
-        **posttest_data,
-        "Liczba_Wypowiedzi_Gracza": total_turns,
-        "Liczba_Zniewag_Grozb": hostile_acts,
-        "Liczba_Pomocy_Obietnic": friendly_acts,
-        "Final_Wrogosc": rel.wrogosc,
-        "Final_Wdziecznosc": rel.wdziecznosc,
-        "Final_Szacunek": rel.szacunek,
-        "Final_Lek": rel.lek,
-        "Pelny_Transkrypt_Rozmowy": full_transcript,
-    }
+    payload_bytes = None
 
-    file_exists = os.path.isfile(RESULTS_FILE)
-    if file_exists and existing_rows and list(existing_rows[0].keys()) != list(row_data.keys()):
-        all_keys = list(row_data.keys())
-        for idx, r in enumerate(existing_rows, start=1):
-            r["Nr_Badanego"] = idx
-            if "Jezyk_Badania" not in r:
-                r["Jezyk_Badania"] = "pl"
-        all_rows = existing_rows + [row_data]
-        with open(RESULTS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=all_keys, delimiter=";", extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(all_rows)
-    else:
-        with open(RESULTS_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=list(row_data.keys()), delimiter=";", extrasaction="ignore")
-            if not file_exists:
+    with get_save_lock():
+        existing_rows = load_csv_data(RESULTS_FILE)
+        # Twarda blokada duplikatów: jeśli ta sesja jest już zapisana, przerwij
+        if any(r.get("session_id") == st.session_state.session_id for r in existing_rows):
+            return
+
+        participant_number = len(existing_rows) + 1
+        row_data = {
+            "Nr_Badanego": participant_number,
+            "session_id": st.session_state.session_id,
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Jezyk_Badania": st.session_state.lang,
+            "Czas_Badania_Sekundy": duration_sec,
+            "ZN_Tryb_Silnika": st.session_state.mode,
+            "ZN_Kod_Liczbowy": 1 if st.session_state.mode == "B" else 0,
+            **st.session_state.pretest_data,
+            **posttest_data,
+            "Liczba_Wypowiedzi_Gracza": total_turns,
+            "Liczba_Zniewag_Grozb": hostile_acts,
+            "Liczba_Pomocy_Obietnic": friendly_acts,
+            "Liczba_Prob_Lamania_Roli": st.session_state.ooc_blocked_count,
+            "Final_Wrogosc": rel.wrogosc,
+            "Final_Wdziecznosc": rel.wdziecznosc,
+            "Final_Szacunek": rel.szacunek,
+            "Final_Lek": rel.lek,
+            "Pelny_Transkrypt_Rozmowy": full_transcript,
+        }
+
+        file_exists = os.path.isfile(RESULTS_FILE)
+        if file_exists and existing_rows and list(existing_rows[0].keys()) != list(row_data.keys()):
+            all_keys = list(row_data.keys())
+            for idx, r in enumerate(existing_rows, start=1):
+                r["Nr_Badanego"] = idx
+                if "Jezyk_Badania" not in r:
+                    r["Jezyk_Badania"] = "pl"
+            all_rows = existing_rows + [row_data]
+            with open(RESULTS_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(f, fieldnames=all_keys, delimiter=";", extrasaction="ignore")
                 writer.writeheader()
-            writer.writerow(row_data)
+                writer.writerows(all_rows)
+        else:
+            with open(RESULTS_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(f, fieldnames=list(row_data.keys()), delimiter=";", extrasaction="ignore")
+                if not file_exists:
+                    writer.writeheader()
+                writer.writerow(row_data)
 
-    log_exists = os.path.isfile(LOGS_FILE)
-    log_fieldnames = [
-        "Nr_Badanego", "session_id", "timestamp", "lang", "mode", "episode", "turn_number",
-        "player_text", "npc_reply", "category", "affect_score",
-        "summary", "rag_retrieved", "wrogosc_state", "wdziecznosc_state",
-        "response_time_sec", "react_method", "episode_ended_by_npc"
-    ]
-    logs_with_num = []
-    with open(LOGS_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=log_fieldnames, delimiter=";", extrasaction="ignore")
-        if not log_exists:
-            writer.writeheader()
-        for entry in st.session_state.all_chat_logs:
-            entry_with_num = {"Nr_Badanego": participant_number, **entry}
-            logs_with_num.append(entry_with_num)
-            writer.writerow(entry_with_num)
+        log_exists = os.path.isfile(LOGS_FILE)
+        log_fieldnames = [
+            "Nr_Badanego", "session_id", "timestamp", "lang", "mode", "episode", "turn_number",
+            "player_text", "npc_reply", "category", "affect_score",
+            "summary", "rag_retrieved", "wrogosc_state", "wdziecznosc_state",
+            "response_time_sec", "react_method", "episode_ended_by_npc"
+        ]
+        logs_with_num = []
+        with open(LOGS_FILE, mode="a", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=log_fieldnames, delimiter=";", extrasaction="ignore")
+            if not log_exists:
+                writer.writeheader()
+            for entry in st.session_state.all_chat_logs:
+                entry_with_num = {"Nr_Badanego": participant_number, **entry}
+                logs_with_num.append(entry_with_num)
+                writer.writerow(entry_with_num)
 
-    if BACKUP_WEBHOOK_URL:
-        try:
-            payload = json.dumps({"row": row_data, "logs": logs_with_num}).encode("utf-8")
-            req = urllib.request.Request(
-                BACKUP_WEBHOOK_URL,
-                data=payload,
-                headers={"Content-Type": "application/json"}
-            )
-            urllib.request.urlopen(req, timeout=10)
-        except Exception as e:
-            print(f"[Backup Webhook Warning] Nie udało się wysłać kopii do Google Sheets: {e}")
+        if BACKUP_WEBHOOK_URL:
+            payload_bytes = json.dumps({"row": row_data, "logs": logs_with_num}).encode("utf-8")
+
+    # Wysyłka kopii do Google Sheets w osobnym wątku (nie blokuje UI)
+    if payload_bytes is not None:
+        threading.Thread(
+            target=send_backup_webhook_async,
+            args=(BACKUP_WEBHOOK_URL, payload_bytes),
+            daemon=False,
+        ).start()
 
 
 # ==========================================
@@ -670,6 +796,7 @@ if IS_ADMIN_URL:
         r["Nr"] = idx
 
     total_n = len(rows_list)
+    unique_sids_count = len({r.get("session_id") for r in rows_list if r.get("session_id")})
     count_a = sum(1 for r in rows_list if r.get("ZN_Tryb_Silnika") == "A")
     count_b = sum(1 for r in rows_list if r.get("ZN_Tryb_Silnika") == "B")
     count_pl = sum(1 for r in rows_list if r.get("Jezyk_Badania", "pl") == "pl")
@@ -681,6 +808,13 @@ if IS_ADMIN_URL:
     m2.metric("Grupa A (Kontrolna)", count_a)
     m3.metric("Grupa B (Nemesis-LLM)", count_b)
     m4.metric("Języki (PL / EN)", f"{count_pl} / {count_en}")
+
+    if total_n > unique_sids_count:
+        st.warning(
+            f"⚠️ Wykryto duplikaty sesji w lokalnym pliku CSV: liczba wierszy = **{total_n}**, "
+            f"liczba unikalnych osób (`session_id`) = **{unique_sids_count}**. "
+            "Użyj przycisku deduplikacji w zakładce „Usuwanie rekordów testowych”."
+        )
 
     st.divider()
     st.subheader("☁️ Status Kopii Zapasowej Google Sheets (Webhook)")
@@ -801,6 +935,7 @@ if IS_ADMIN_URL:
                     "Mean_ToM": r.get("Mean_ToM"),
                     "COH_1 (Spójność)": r.get("COH_1"),
                     "HAL_1 (Halucynacje)": r.get("HAL_1"),
+                    "OOC (Blokady)": r.get("Liczba_Prob_Lamania_Roli", 0),
                     "Wrogość (Koniec)": r.get("Final_Wrogosc"),
                     "Wdzięczność (Koniec)": r.get("Final_Wdziecznosc"),
                 })
@@ -810,7 +945,21 @@ if IS_ADMIN_URL:
                 st.dataframe(rows_list, use_container_width=True, hide_index=True)
 
         with tab_delete:
-            st.warning("Usunięcie wybranego rekordu trwale skasuje jego ankietę oraz wszystkie przypisane do niego logi rozmów z plików CSV, a pozostałe rekordy zostaną automatycznie przenumerowane od 1.")
+            st.info(
+                "Jeśli w bazie pojawiły się duplikaty tej samej sesji (`session_id`), poniższy przycisk "
+                "bezpiecznie zostawi po **1 rekordzie** na osobę i przenumeruje listę od 1."
+            )
+            if st.button("🧹 Usuń wyłącznie duplikaty (zachowaj po 1 rekordzie na session_id)"):
+                rem_res, rem_logs = deduplicate_csv_files()
+                if rem_res > 0 or rem_logs > 0:
+                    st.success(f"Usunięto {rem_res} duplikat(ów) ankiet i {rem_logs} duplikat(ów) logów rozmów!")
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.info("Brak duplikatów w plikach CSV — baza jest czysta.")
+
+            st.divider()
+            st.warning("Usunięcie wybranego rekordu poniżej trwale skasuje CAŁĄ sesję o danym `session_id` (ankietę oraz wszystkie przypisane do niej logi rozmów) z plików CSV, a pozostałe rekordy zostaną automatycznie przenumerowane od 1.")
             delete_options = {
                 f"Badany #{r['Nr']} [{r.get('Jezyk_Badania', 'pl').upper()}] | ID: {r.get('session_id')} | Grupa {r.get('ZN_Tryb_Silnika')} | {r.get('timestamp')}": r.get("session_id")
                 for r in rows_list
@@ -821,9 +970,9 @@ if IS_ADMIN_URL:
             )
 
             if st.button("🗑️ Usuń zaznaczone rekordy z bazy", type="primary", disabled=len(selected_to_delete) == 0):
-                sids_to_remove = [delete_options[label] for label in selected_to_delete]
+                sids_to_remove = list({delete_options[label] for label in selected_to_delete})
                 delete_sessions_from_csv(sids_to_remove)
-                st.success(f"Pomyślnie usunięto {len(sids_to_remove)} rekord(ów) wraz z logami rozmów!")
+                st.success(f"Pomyślnie usunięto {len(sids_to_remove)} sesji wraz z logami rozmów!")
                 time.sleep(1)
                 st.rerun()
 
@@ -1068,6 +1217,9 @@ elif st.session_state.step == 4:
             clean_input = player_input.strip()
             if len(clean_input.split()) < 2 or len(clean_input) < 5:
                 st.warning(L["warn_short"])
+            elif detect_out_of_character_input(clean_input):
+                st.session_state.ooc_blocked_count += 1
+                st.warning(L["warn_ooc"])
             else:
                 with st.chat_message("user", avatar=CHAT_AVATAR_USER):
                     st.markdown(clean_input)
@@ -1240,8 +1392,8 @@ elif st.session_state.step == 5:
                     "Uwagi_Otwarte": open_q.replace(";", ",").replace("\n", " ")
                 }
                 if not st.session_state.data_saved:
-                    save_study_results(posttest_results)
                     st.session_state.data_saved = True
+                    save_study_results(posttest_results)
                 st.session_state.step = 6
                 st.rerun()
 
