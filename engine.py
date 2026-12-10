@@ -23,11 +23,12 @@ except Exception:
 load_dotenv()
 
 _CACHED_GROQ_MODELS: list[str] = []
+_LAST_RAW_MODELS: list[str] = []
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
 # ==========================================
-# KONFIGURACJA API, WYBÓR MODELU GROQ I ROTACJA PRZY 429 / 404
+# KONFIGURACJA API, DYNAMICZNE WYKRYWANIE MODELI GROQ I ROTACJA
 # ==========================================
 def _get_groq_api_key() -> str:
     """Pobiera klucz GROQ_API_KEY ze Streamlit Secrets lub zmiennych środowiskowych."""
@@ -52,65 +53,112 @@ def _get_groq_client() -> Groq:
     return Groq(api_key=api_key)
 
 
+def _is_non_chat_model(model_id: str) -> bool:
+    """Wyklucza modele audio (STT/TTS), moderacyjne (guard) i embeddingi — zostawia wszystkie modele czatowe."""
+    low = model_id.lower()
+    blocked_tokens = (
+        "whisper",
+        "tts",
+        "playai",
+        "orpheus",
+        "speech",
+        "audio",
+        "guard",
+        "safeguard",
+        "shield",
+        "embed",
+        "rerank",
+        "moderation",
+        "vision-preview",
+        "allam",
+    )
+    return any(tok in low for tok in blocked_tokens)
+
+
+def _score_chat_model(model_id: str) -> int:
+    """
+    Ranking jakości dostępnych modeli czatowych (wyższy wynik = wyższy priorytet).
+    Działa niezależnie od nazwy rodziny (Llama, GPT-OSS, Qwen, Kimi, DeepSeek, Mistral, Gemma itp.).
+    """
+    low = model_id.lower()
+
+    # Najwyższy priorytet: duże, sprawdzone modele wielojęzyczne (świetny polski)
+    exact_scores = {
+        "llama-3.3-70b-versatile": 1000,
+        "openai/gpt-oss-120b": 960,
+        "moonshotai/kimi-k2-instruct": 950,
+        "moonshotai/kimi-k2-instruct-0905": 955,
+        "meta-llama/llama-4-maverick-17b-128e-instruct": 940,
+        "meta-llama/llama-4-scout-17b-16e-instruct": 920,
+        "qwen/qwen3-32b": 900,
+        "openai/gpt-oss-20b": 860,
+        "llama-3.1-8b-instant": 500,
+    }
+    if low in exact_scores:
+        return exact_scores[low]
+
+    score = 600
+    # Preferuj duże modele (70B+, 120B, Llama 4, Maverick, Kimi, Qwen 32B+)
+    if any(k in low for k in ("405b", "120b", "70b", "72b", "maverick", "kimi-k2")):
+        score += 300
+    elif any(k in low for k in ("llama-4", "scout", "32b", "30b", "27b", "24b", "20b", "qwq", "deepseek")):
+        score += 200
+    elif any(k in low for k in ("llama-3.3", "llama-3.2", "llama", "qwen", "mistral", "gemma")):
+        score += 100
+
+    # Lekka kara dla małych modeli 8B / instant / compound (zostają jako bezpieczny zapas)
+    if any(k in low for k in ("8b", "7b", "3b", "1b", "instant", "mini")):
+        score -= 150
+    if "compound" in low:
+        score -= 200
+
+    return score
+
+
 def get_available_groq_models(force_refresh: bool = False) -> list[str]:
     """
-    Zwraca uporządkowaną listę aktywnych modeli czatowych na Groq:
-    najpierw duże modele Llama (70B / Llama 4), a dopiero na końcu awaryjnie 8B,
-    gdyby większe modele przekroczyły darmowy limit dzienny (429).
+    Pobiera REALNĄ listę aktywnych modeli dostępnych dla bieżącego klucza GROQ_API_KEY
+    i sortuje wszystkie modele czatowe (niezależnie od rodziny) według jakości.
     """
-    global _CACHED_GROQ_MODELS
+    global _CACHED_GROQ_MODELS, _LAST_RAW_MODELS
     if _CACHED_GROQ_MODELS and not force_refresh:
         return list(_CACHED_GROQ_MODELS)
 
-    primary_order = [
-        "llama-3.3-70b-versatile",
-        "meta-llama/llama-4-maverick-17b-128e-instruct",
-        "meta-llama/llama-4-scout-17b-16e-instruct",
-        "llama-3.1-70b-versatile",
-        "qwen/qwen3-32b",
-    ]
-    emergency_order = [
-        "llama-3.1-8b-instant",
-    ]
-
     api_key = _get_groq_api_key()
     if not api_key:
-        return primary_order + emergency_order
+        return []
 
     try:
         client = Groq(api_key=api_key)
         models_resp = client.models.list()
-        available_ids = [m.id for m in getattr(models_resp, "data", []) if getattr(m, "id", None)]
+        raw_items = getattr(models_resp, "data", []) or []
+        available_ids = [
+            m.id for m in raw_items
+            if getattr(m, "id", None) and getattr(m, "active", True) is not False
+        ]
+        _LAST_RAW_MODELS = list(available_ids)
+        print(f"[Groq Available Models] Liczba: {len(available_ids)} | Lista: {available_ids}")
 
-        ordered: list[str] = []
-        for pref in primary_order:
-            if pref in available_ids and pref not in ordered:
-                ordered.append(pref)
+        chat_models = [mid for mid in available_ids if not _is_non_chat_model(mid)]
+        chat_models.sort(key=_score_chat_model, reverse=True)
 
-        # Inne duże modele Llama (bez 8B, whisper, guard, tts, vision)
-        excluded_big = ("8b", "instant", "whisper", "guard", "tts", "vision", "prompt-guard", "safeguard", "compound")
-        for mid in available_ids:
-            low = mid.lower()
-            if "llama" in low and not any(tok in low for tok in excluded_big) and mid not in ordered:
-                ordered.append(mid)
-
-        # Awaryjne mniejsze modele tylko gdy duże trafią na limit 429
-        for em in emergency_order:
-            if em in available_ids and em not in ordered:
-                ordered.append(em)
-
-        if ordered:
-            _CACHED_GROQ_MODELS = ordered
+        if chat_models:
+            _CACHED_GROQ_MODELS = chat_models
+            print(f"[Groq Selected Chat Models Order] {chat_models}")
             return list(_CACHED_GROQ_MODELS)
+        else:
+            print("[Groq Model List Warning] Brak modeli czatowych na koncie Groq — sprawdź uprawnienia modeli w console.groq.com!")
+            return []
     except Exception as e:
-        print(f"[Groq Model List Warning] {e}")
-
-    return primary_order + emergency_order
+        print(f"[Groq Model List Error] Nie udało się pobrać listy modeli z API Groq: {e}")
+        return []
 
 
 def get_active_groq_model(force_refresh: bool = False) -> str:
-    """Zwraca najlepszy aktualnie dostępny (nieobjęty cooldownem 429) model Groq."""
+    """Zwraca najlepszy aktualnie dostępny (nieobjęty cooldownem) model Groq."""
     models = get_available_groq_models(force_refresh=force_refresh)
+    if not models:
+        return "brak-dostepnych-modeli"
     now = time.time()
     for m in models:
         if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now:
@@ -125,15 +173,24 @@ def _call_groq_chat(
     json_mode: bool = False,
 ) -> tuple[str, str]:
     """
-    Wywołuje bezpośrednio Groq Chat Completions API z automatyczną rotacją modelu
-    w razie błędu 429 (limit tokenów), 404 (wycofany model) lub 503.
+    Wywołuje bezpośrednio Groq Chat Completions API na REALNEJ liście modeli konta,
+    z automatyczną rotacją przy błędach 429/404/400/503.
     Zwraca krotkę: (treść_odpowiedzi, użyty_model).
     """
     client = _get_groq_client()
     models = get_available_groq_models()
-    now = time.time()
+    if not models:
+        # Spróbuj odświeżyć listę raz, gdyby pierwszy odczyt się nie powiódł
+        models = get_available_groq_models(force_refresh=True)
 
-    # Najpierw modele bez cooldownu, a na końcu te po cooldownie
+    if not models:
+        raise RuntimeError(
+            "API Groq zwróciło 0 dostępnych modeli czatowych dla tego klucza GROQ_API_KEY "
+            f"(surowa lista: {_LAST_RAW_MODELS}). Sprawdź w console.groq.com -> Settings -> Models / Limits "
+            "czy klucz ma włączony dostęp do modeli."
+        )
+
+    now = time.time()
     ready = [m for m in models if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now]
     cooling = [m for m in models if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) > now]
     candidates = ready + cooling
@@ -160,7 +217,21 @@ def _call_groq_chat(
             last_error = e
             print(f"[Groq API Warning | {model_id}] {e}")
 
-            # Jeśli dany model odrzucił response_format=json_object, spróbuj tego samego modelu bez json_mode
+            # 1. Błąd klucza API — nie próbuj kolejnych modeli
+            if "401" in err_str or "invalid_api_key" in err_str or "authentication" in err_str:
+                break
+
+            # 2. Model wycofany lub brak dostępu — od razu długi cooldown i następny model
+            if any(k in err_str for k in ("model_decommissioned", "decommissioned", "model_not_found", "404", "does not exist")):
+                _MODEL_COOLDOWN_UNTIL[model_id] = time.time() + 3600.0
+                continue
+
+            # 3. Limit 429 — 90 s cooldownu i następny model
+            if "429" in err_str or "rate_limit" in err_str or "rate limit" in err_str:
+                _MODEL_COOLDOWN_UNTIL[model_id] = time.time() + 90.0
+                continue
+
+            # 4. Jeśli problem dotyczy wyłącznie response_format=json_object (np. model nie obsługuje JSON mode), ponów bez niego
             if json_mode and ("json" in err_str or "response_format" in err_str or "400" in err_str):
                 try:
                     kwargs.pop("response_format", None)
@@ -170,22 +241,11 @@ def _call_groq_chat(
                         return content, model_id
                 except Exception as e2:
                     last_error = e2
-                    err_str = str(e2).lower()
                     print(f"[Groq API Retry Warning | {model_id}] {e2}")
 
-            # Jeśli limit 429 lub błąd 404/503 — nałóż krótki cooldown i przejdź do kolejnego modelu
-            if "429" in err_str or "rate_limit" in err_str or "rate limit" in err_str:
-                _MODEL_COOLDOWN_UNTIL[model_id] = time.time() + 90.0
-                continue
-            if "404" in err_str or "decommissioned" in err_str or "not found" in err_str:
-                _MODEL_COOLDOWN_UNTIL[model_id] = time.time() + 3600.0
-                continue
-            if "401" in err_str or "invalid_api_key" in err_str or "authentication" in err_str:
-                # Błąd klucza API dotyczy wszystkich modeli — przerwij od razu
-                break
             continue
 
-    raise RuntimeError(f"Wszystkie modele Groq zawiodły. Ostatni błąd: {last_error}")
+    raise RuntimeError(f"Wszystkie dostępne modele Groq ({candidates}) zawiodły. Ostatni błąd: {last_error}")
 
 
 # ==========================================
@@ -278,7 +338,7 @@ EPISODE_SCENES_INTERNAL = {
 # CZYSZCZENIE DIDASKALIÓW I PARSER JSON
 # ==========================================
 def clean_stage_directions(text: str) -> str:
-    """Usuwa didaskalia w nawiasach i gwiazdkach oraz prefiksy mówcy, zostawiając czysty dialog."""
+    """Usuwa didaskalia w nawiasach i gwiazdkach, bloki <think> oraz prefiksy mówcy, zostawiając czysty dialog."""
     if not text:
         return ""
     cleaned = text.strip()
@@ -823,7 +883,7 @@ def generate_npc_response(
     return_trace: bool = False,
 ):
     """
-    Generuje odpowiedź Varga z pętlą ReAct + Best-of-5 (JSON mode przez Groq SDK + rotacja modeli)
+    Generuje odpowiedź Varga z pętlą ReAct + Best-of-5 (JSON mode przez Groq SDK + dynamiczna rotacja modeli)
     oraz kontrolą naturalnego zamykania epizodu (widełki 3-6 tur).
     """
     scene_desc = EPISODE_SCENES_INTERNAL.get(lang, EPISODE_SCENES_INTERNAL["pl"])[episode]
@@ -918,7 +978,7 @@ def generate_npc_response(
     reply_text = ""
     last_err_text = ""
 
-    # Poziom 1: ReAct + Best-of-5 w natywnym JSON mode (Groq SDK + automatyczna rotacja modelu)
+    # Poziom 1: ReAct + Best-of-5 w natywnym JSON mode (Groq SDK + dynamiczna rotacja modelu)
     try:
         raw_json, used_model = _call_groq_chat(
             messages=api_messages,
@@ -948,7 +1008,7 @@ def generate_npc_response(
         last_err_text = str(e)
         print(f"[ReAct JSON Mode Warning] {e}")
 
-    # Poziom 2: Bezpośrednie wywołanie dialogowe bez JSON (mniejsze zużycie tokenów)
+    # Poziom 2: Bezpośrednie wywołanie dialogowe bez JSON
     if not reply_text:
         try:
             direct_sys = (
@@ -976,12 +1036,12 @@ def generate_npc_response(
             last_err_text = str(e)
             print(f"[Direct Fallback Warning] {e}")
 
-    # Poziom 3: Awaryjna rotacja wariantów w roli (zero zapętlania tej samej kwestii)
+    # Poziom 3: Awaryjna rotacja wariantów w roli
     if not reply_text:
         reply_text = _pick_non_repeating_emergency_reply(lang, turn_number, chat_history)
         trace = {
             "method": "emergency_static_fallback",
-            "reasoning": f"Awaryjna odpowiedź po błędzie API: {last_err_text[:280]}",
+            "reasoning": f"Awaryjna odpowiedź po błędzie API: {last_err_text[:350]}",
             "candidates": [reply_text],
             "rationale": "Zabezpieczenie ciągłości sesji (bez powtarzania).",
             "end_episode": _apply_end_guardrail(turn_number >= 6, turn_number),
